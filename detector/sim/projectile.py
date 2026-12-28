@@ -6,7 +6,7 @@ from detector.backend import Training
 from detector.config import (
     BodyHeight, EyeHeight, Flight, KindRanges, Kinds, SplashHeight, SplashKinds, SplashRadius, SplashShare, TraceRange
 )
-from detector.sim.common import Degrade, Flick, Follow, Movement, Normal, Uniform
+from detector.sim.common import Degrade, Flick, Follow, Movement, Normal, Ping, Uniform
 
 Targets, Shot = 11, 40
 
@@ -79,4 +79,4 @@ def ProjectileBatch(Count):
     Possible = xp.where(Low, Feet[1], Body[1])
     return dict(View=Held, Views=Views, Ticks=xp.broadcast_to(Ticks, (Count, len(Ticks))), Launch=Launch,
                 Solutions=Solutions, Usable=Usable, Aimed=Cheats, Aimable=Possible,
-                Turn=Angular(Views[:, :-1], Views[:, 1:]).sum(1), Kind=Kind)
+                Turn=Angular(Views[:, :-1], Views[:, 1:]).sum(1), Kind=Kind, Latency=Ping(Count))

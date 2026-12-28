@@ -16,7 +16,7 @@ def Pack(Shots):
 
 
 def SimulateSilentAim(Batch, Fov):
-    Original = Batch["Window"]
+    Original = Batch["Commands"]
     xp = Module(Original)
     Count, Centre = len(Original), Original.shape[1] // 2
     Radius = Fov * xp.sqrt(xp.random.uniform(size=Count))
@@ -33,7 +33,7 @@ def SimulateSilentAim(Batch, Fov):
     Flicked = Quantise(xp.where(Behind[:, None], Record, Original[:, Centre]))
     Window[:, Centre] = xp.where(Visible[:, None], Flicked, Window[:, Centre])
     Window[:, Centre + 1] = xp.where((Visible & Held)[:, None], Flicked, Window[:, Centre + 1])
-    return {**Batch, "Window": Window}
+    return {**Batch, "Window": Window[xp.arange(Count)[:, None], Batch["Source"]]}
 
 
 def Separation(First, Second):
@@ -51,11 +51,18 @@ def HitscanFeatures(Batch):
     Gaps = xp.stack([Separation(Window[:, Centre - 1], Window[:, Centre + Ahead]) for Ahead in (1, 2, 3)], axis=1)
     Flick = Separation(Window[:, Centre - 1], Window[:, Centre])
     Usual = xp.median(Separation(Window[:, :-1], Window[:, 1:]), axis=1)
+    Before, After = Window[:, Centre - 2:Centre], Window[:, Centre + 1:Centre + 4]
+    Return = xp.stack([Separation(Before[:, First], After[:, Second])
+                       for First in range(2) for Second in range(3)], axis=1).min(1)
+    Middle = Window[:, Centre - 1] + Wrap(Window[:, Centre + 1] - Window[:, Centre - 1]) / 2
+    Bend = Separation(Middle, Window[:, Centre])
+    Held = (Steps < YawStep / 2).sum(1)
     OnTarget = []
-    for At in (Centre - 2, Centre - 1, Centre, Centre + 1):
+    for At in (Centre - 3, Centre - 2, Centre - 1, Centre, Centre + 1, Centre + 2):
         Delta = Wrap(Batch["Angles"] - Window[:, At][:, None, None])
         Scale = xp.cos(xp.radians(Window[:, At, 0]))[:, None, None]
         Miss = xp.hypot(Delta[..., 0], Delta[..., 1] * Scale)
         OnTarget += [Miss.min((1, 2)), (Miss / Radii).min((1, 2))]
     return xp.column_stack([Steps, Gaps, Flick, Flick - Gaps.min(1), Flick / (Usual + YawStep), *OnTarget,
-                            Radii.mean((1, 2)), Batch["Weapon"]])
+                            Radii.mean((1, 2)), Batch["Weapon"],
+                            Return, Return / (Flick + YawStep), Bend, Bend / (Flick + YawStep), Held])

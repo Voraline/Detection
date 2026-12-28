@@ -3,7 +3,7 @@ import numpy as np
 from detector.aim.angles import Look, Quantise
 from detector.backend import Training
 from detector.config import EyeHeight, Half, HitHeights, HullRadius, LagTicks, Profiles
-from detector.sim.common import Degrade, Delay, Flick, Follow, Movement, Normal, Uniform
+from detector.sim.common import Arrivals, Delay, Latest, Flick, Follow, Movement, Normal, Ping, Uniform
 
 
 def HitscanBatch(Count):
@@ -32,13 +32,18 @@ def HitscanBatch(Count):
     Eye = Own + xp.array([0, 0, EyeHeight])
     View = Follow(Look(Other - Own))
     Rows = xp.arange(Count)
-    Seen = xp.clip(Shot - Delay(Count), Shot - LagTicks + 1, Shot)
+    Latency = Ping(Count)
+    Seen = xp.clip(Shot - Delay(Count, Latency), Shot - LagTicks + 1, Shot)
     Point = Other[Rows, Seen] + xp.column_stack((7 * Normal(Count), 7 * Normal(Count), Within(5)))
     Goal = Look(Point - Eye[:, Shot]) + Normal((Count, 2)) * Within(3)[:, None]
-    View = Degrade(Quantise(Flick(View, Shot, Goal, Within(4).astype(int))))
+    Commands = Quantise(Flick(View, Shot, Goal, Within(4).astype(int)))[:, Past:]
+    # the demo window is centred on the tick the server ran the firing command
+    Late = Arrivals(Count, 2 * Half, Latency)
+    Ticks = xp.arange(2 * Half)[None] + Late[:, Half:Half + 1]
+    Source = Latest(Late, Ticks)
     Lags = Shot - xp.arange(LagTicks)
     Heights = xp.array([[0, 0, Height] for Height in HitHeights])
     Vectors = Other[:, Lags, None] + Heights - Eye[:, Shot, None, None]
-    return dict(Window=View[:, Past:], Angles=Look(Vectors),
+    return dict(Window=Commands[Rows[:, None], Source], Commands=Commands, Source=Source, Angles=Look(Vectors),
                 Radii=xp.degrees(xp.arctan2(HullRadius, xp.linalg.norm(Vectors, axis=-1))),
                 Weapon=Weapon)

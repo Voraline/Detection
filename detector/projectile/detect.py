@@ -1,6 +1,8 @@
 import numpy as np
 
-from detector.aim.ballistics import Deviation
+from detector.aim.angles import Quantise
+from detector.aim.ballistics import Deviation, Lift, Table
+from detector.backend import Training
 from detector.config import Kinds
 from detector.projectile.features import Pack, ProjectileFeatures, SimulateAimbot
 from detector.training import Scores
@@ -11,8 +13,17 @@ def Clean(Batch):
 
 
 def Cheat(Batch):
+    xp = Training()
     Launch, Possible = SimulateAimbot(Batch)
-    return ProjectileFeatures(Batch, Launch)[Possible]
+    Thrown = xp.zeros(len(Launch), bool)
+    for Name in ("Jar", "Cleaver", "Ball"):
+        Thrown |= Batch["Kind"] == Kinds.index(Name)
+    Shown = Thrown & (xp.random.uniform(size=len(Launch)) < 0.7)
+    Aim = Launch.copy()
+    Aim[:, 0] -= Lift(Batch["Kind"], Table(Launch, 0)[Batch["Kind"]])
+    Views = xp.where((Shown[:, None] & (Batch["Ticks"] == 0))[..., None], Quantise(Aim)[:, None], Batch["Views"])
+    View = xp.where(Shown[:, None], Quantise(Aim), Batch["View"])
+    return ProjectileFeatures({**Batch, "Views": Views, "View": View}, Launch)[Possible]
 
 
 def ScanProjectile(Bundle, Shots):

@@ -48,6 +48,7 @@ def ProjectileFeatures(Batch, Launch):
 
 
 def SimulateAimbot(Batch):
+    # choked silent aim: the server-side view never shows the launch angle, so Views stay untouched
     View = Batch["View"]
     xp = Module(View)
     Away = Angular(View[:, None], Batch["Aimed"])
@@ -56,5 +57,7 @@ def SimulateAimbot(Batch):
     Count = (Away < 1e9).sum(1)
     Rank = (Count * xp.random.uniform(size=len(View)) ** 2).astype(int)
     Rows = xp.arange(len(View))
-    Noise = xp.random.normal(size=(len(View), 2)) * xp.random.uniform(0.05, 1.0, (len(View), 1))
+    # Unibox predicts the target ahead by the cheater's latency, so its error grows with ping
+    Scale = xp.random.uniform(0.05, 1.0, (len(View), 1)) * (1 + Batch["Latency"][:, None] / 150)
+    Noise = xp.random.normal(size=(len(View), 2)) * Scale
     return Batch["Aimed"][Rows, Order[Rows, Rank]] + Noise, Count > 0

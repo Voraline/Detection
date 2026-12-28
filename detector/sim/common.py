@@ -2,7 +2,10 @@ import numpy as np
 
 from detector.aim.angles import Wrap
 from detector.backend import Training
-from detector.config import InterpRange, PingRange, TickInterval
+from detector.config import (
+    ArrivalTicks, BurstChance, BurstLength, InterpRange, MedianPing, PingRange, PingSpread, SpikeChance, SpikeRange,
+    TickInterval
+)
 
 
 def Uniform(Low, High, Shape):
@@ -13,11 +16,45 @@ def Normal(Shape):
     return Training().random.normal(size=Shape)
 
 
-def Delay(Count):
+def Ping(Count):
     xp = Training()
-    Ping = xp.clip(xp.exp(float(np.log(55)) + 0.6 * Normal(Count)), *PingRange)
-    Milliseconds = Ping + Uniform(*InterpRange, Count) + Normal(Count) * Uniform(0, 12, Count)
+    Base = xp.clip(xp.exp(float(np.log(MedianPing)) + PingSpread * Normal(Count)), *PingRange)
+    Spiking = Uniform(0, 1, Count) < SpikeChance
+    return Base + xp.where(Spiking, Uniform(*SpikeRange, Count), 0.0)
+
+
+def Delay(Count, Latency=None):
+    """Ticks between what the attacker saw and the server's present: latency, interp and jitter."""
+    xp = Training()
+    Latency = Ping(Count) if Latency is None else Latency
+    Milliseconds = Latency + Uniform(*InterpRange, Count) + Normal(Count) * (2 + 0.08 * Latency)
     return xp.maximum(xp.round(Milliseconds / 1000 / TickInterval), 0).astype(int)
+
+
+def Arrivals(Count, Length, Latency=None):
+    """Extra ticks each user command waits before the server runs it (jitter plus loss bursts)."""
+    xp = Training()
+    Latency = Ping(Count) if Latency is None else Latency
+    Sigma = (Uniform(0.05, 0.45, Count) * (1 + Latency / 200))[:, None]
+    Late = xp.round(xp.abs(Normal((Count, Length))) * Sigma).astype(int)
+    Start = Uniform(0, Length, (Count, 1)).astype(int)
+    Size = Uniform(*BurstLength, (Count, 1)).astype(int)
+    Into = xp.arange(Length)[None] - Start
+    Burst = (Uniform(0, 1, (Count, 1)) < BurstChance) & (Into >= 0) & (Into < Size)
+    Late = xp.where(Burst, xp.maximum(Late, Size - Into), Late)
+    return xp.minimum(Late, ArrivalTicks)
+
+
+def Latest(Late, Ticks):
+    """Newest command the server has run by each tick. Two in one tick hide the first one."""
+    xp = Training()
+    Count, Length = Late.shape
+    Rows = xp.arange(Count)[:, None]
+    Result = xp.clip(Ticks - ArrivalTicks, 0, Length - 1)
+    for Age in range(ArrivalTicks, -1, -1):
+        At = xp.clip(Ticks - Age, 0, Length - 1)
+        Result = xp.where(Late[Rows, At] <= Age, At, Result)
+    return Result
 
 
 def Movement(Count, Length, Spread=900):
@@ -43,12 +80,17 @@ def Movement(Count, Length, Spread=900):
 def Follow(Goal):
     xp = Training()
     Count, Length = Goal.shape[:2]
-    Speed = Uniform(0.04, 0.3, (Count, 1))
-    Noise = Normal((Count, Length, 2)) * Uniform(0.05, 0.8, (Count, 1, 1))
+    Speed = Uniform(0.06, 0.35, (Count, 1))
+    Tremor = Uniform(0.03, 0.4, (Count, 1))
+    Shake = Normal((Count, Length, 2))
+    Reaction = Uniform(0, 12, Count).astype(int)
+    Seen = Goal[xp.arange(Count)[:, None], xp.maximum(xp.arange(Length)[None] - Reaction[:, None], 0)]
     View = xp.zeros_like(Goal)
     View[:, 0] = Goal[:, 0] + Normal((Count, 2))
     for Tick in range(1, Length):
-        View[:, Tick] = View[:, Tick - 1] + Wrap(Goal[:, Tick] - View[:, Tick - 1]) * Speed + Noise[:, Tick]
+        Move = Wrap(Seen[:, Tick] - View[:, Tick - 1]) * Speed
+        Size = xp.abs(Move).sum(-1, keepdims=True)
+        View[:, Tick] = View[:, Tick - 1] + Move + Shake[:, Tick] * (Tremor + 0.08 * Size)
     return View
 
 
@@ -75,10 +117,5 @@ def Flick(View, Tick, Goal, Duration=None):
 def Degrade(Values):
     xp = Training()
     Count, Length = Values.shape[:2]
-    Loss = xp.minimum(-0.008 * xp.log(1 - Uniform(0, 1, (Count, 1))), 0.05)
-    Lost = Uniform(0, 1, (Count, Length)) < Loss
-    Source = xp.broadcast_to(xp.arange(Length), (Count, Length))
-    Held = xp.where(Lost, xp.maximum(Source - 1, 0), Source)
-    for _ in range(2):
-        Held = xp.take_along_axis(Held, Held, axis=1)
-    return Values[xp.arange(Count)[:, None], Held]
+    Source = Latest(Arrivals(Count, Length), xp.broadcast_to(xp.arange(Length), (Count, Length)))
+    return Values[xp.arange(Count)[:, None], Source]
